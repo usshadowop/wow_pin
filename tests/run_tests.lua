@@ -528,10 +528,39 @@ local modelChoices = function()
 end
 local iModels = Stub.Init({ setting = sModels, name = "Character Models", options = modelChoices })
 
+-- The Graphics Quality block: one initializer holding every quality setting, keyed by CVar.
+do
+local function QSetting(cvar, var, name, value, minQ)
+	Stub.cvars[cvar] = tostring(value)
+	local s = Stub.ProxySetting(var, "number", name, value)
+	s.cvar, s.minQualityValue = cvar, minQ or -1
+	return s
+end
+local qBase = {
+	graphicsQuality = QSetting("graphicsQuality", "PROXY_GRAPHICS_QUALITY", "Graphics Quality", 0),
+	graphicsShadowQuality = QSetting("graphicsShadowQuality", "PROXY_SHADOW_QUALITY", "Shadow Quality", 0),
+	graphicsParticleDensity = QSetting("graphicsParticleDensity", "PROXY_PARTICLE_DENSITY", "Particle Density", 2, 1),
+	graphicsProjectedTextures = QSetting("graphicsProjectedTextures", "PROXY_PROJECTED_TEXTURES", "Projected Textures", 0),
+	graphicsViewDistance = QSetting("graphicsViewDistance", "PROXY_VIEW_DISTANCE", "View Distance", 3),
+}
+local qRaid = {
+	raidGraphicsQuality = QSetting("raidGraphicsQuality", "PROXY_RAID_GRAPHICS_QUALITY", "Graphics Quality", 0),
+	raidGraphicsShadowQuality = QSetting("raidGraphicsShadowQuality", "PROXY_RAID_SHADOW_QUALITY", "Shadow Quality", 1),
+}
+Stub.iQuality = Stub.Init({ name = "Graphics Quality", settings = qBase, raidSettings = qRaid }, 0, "SettingsAdvancedQualitySectionTemplate")
+-- Shadow Quality 5 (Ultra High) is not supported on this machine, in either tab.
+function IsGraphicsSettingValueSupported(cvar, value, raid)
+	if (cvar == "graphicsShadowQuality" or cvar == "raidGraphicsShadowQuality") and value == 5 then return 2 end
+	return 0
+end
+-- Each quality level's value for a row: the level itself, capped at 4.
+function GetGraphicsCVarValueForQualityLevel(cvar, level, raid) return math.min(level, 4) end
+end
+
 local advanced = Stub.Category("Advanced", { iTexture })
 Stub.categories = {
 	Stub.Category("Gameplay", { iAutoLoot, iTips, iCamera, iSelfCast, iWindowed, iFPS, iButtonRow }),
-	Stub.Category("Graphics", { iModels, iBright, iGamma }, { advanced }),
+	Stub.Category("Graphics", { iModels, iBright, iGamma, Stub.iQuality }, { advanced }),
 	Stub.Category("Audio", { iMusic }),
 }
 
@@ -1237,6 +1266,90 @@ check(inner > 0, "dots that don't fit on the first arc go on a second one")
 for i = 1, 40 do QT:SetEnabled("fan" .. i, false) end
 QT:SetStacked(false)
 
+-- The Graphics Quality block ------------------------------------------------------
+-- One list element with a control frame per setting on a Base and a Raid tab.
+-- (In a function of its own: the main chunk is at Lua's limit of 200 locals.)
+local function QualityTests()
+eq(infos.PROXY_SHADOW_QUALITY and infos.PROXY_SHADOW_QUALITY.kind, "cycle", "quality block: dropdown rows are read from the block's data")
+eq(infos.PROXY_SHADOW_QUALITY.backing, "quality", "and are applied as plain CVars, not through Blizzard's setter")
+eq(infos.PROXY_VIEW_DISTANCE.kind, "slider", "quality block: slider rows too")
+eq(infos.PROXY_RAID_SHADOW_QUALITY.name, "Raid Shadow Quality", "raid-tab settings say Raid in their name")
+eq(QT:OptionAvailable(infos.PROXY_SHADOW_QUALITY), true, "quality rows need no 'Blizzard code' switch")
+
+local function QControls(keys)
+	local group = CreateFrame("Frame", nil, UIParent)
+	for _, key in ipairs(keys) do
+		local c = CreateFrame("Frame", nil, group)
+		c.Text = c:CreateFontString()
+		group[key] = c
+	end
+	return group
+end
+local qFrame = CreateFrame("Frame", nil, UIParent)
+qFrame.BaseQualityControls = QControls({ "GraphicsQuality", "ShadowQuality", "ParticleDensity", "ProjectedTextures", "ViewDistance", "SSAO" })
+qFrame.RaidQualityControls = QControls({ "GraphicsQuality", "ShadowQuality" })
+qFrame.GetElementData = function() return Stub.iQuality end
+Stub.visibleFrames = { qFrame }
+QT:UpdateQualityBoxes()
+local qShadow = qFrame.BaseQualityControls.ShadowQuality
+local qb = Boxes(qShadow)
+eq(#qb, 2, "quality row: one pair of boxes")
+eq(qb[1].kind .. "/" .. qb[2].kind, "float/bubble", "dropdown row: floating button, minimap button")
+local qp1, qp2 = { qb[1]:GetPoint(1) }, { qb[2]:GetPoint(1) }
+check(qp1[1] == "RIGHT" and qp1[2] == qShadow.Text and qp1[3] == "LEFT" and qp1[4] == -21 and qp2[4] == -4, "boxes sit just left of the row's label")
+eq(qb[1]:IsShown() and qb[1]:IsEnabled(), true, "and can be ticked")
+local qv = Boxes(qFrame.BaseQualityControls.ViewDistance)
+eq(qv[1].kind .. "/" .. qv[2].kind, "block/slider", "slider row: floating slider, panel row")
+eq(#Boxes(qFrame.BaseQualityControls.SSAO), 0, "a row this client has no setting for gets no boxes")
+eq(Boxes(qFrame.RaidQualityControls.ShadowQuality)[1].info, infos.PROXY_RAID_SHADOW_QUALITY, "raid tab rows drive the raid settings")
+local nFramesQ = #Stub.frames
+QT:UpdateQualityBoxes()
+eq(#Stub.frames, nFramesQ, "looking again makes no new boxes")
+
+-- Dropdown: a floating button that steps through the supported choices.
+local nProxy = #Stub.proxyCalls
+qb[1]:SetChecked(true); qb[1].scripts.OnClick(qb[1])
+local sq = QT.all["PROXY_SHADOW_QUALITY@float"]
+check(sq ~= nil and QT:IsEnabled("PROXY_SHADOW_QUALITY@float"), "ticking makes the Shadow Quality floating button")
+eq(sq.Describe(sq.Get()), "Low", "it shows the current choice")
+QT:Press("PROXY_SHADOW_QUALITY@float")
+eq(Stub.cvars.graphicsShadowQuality, "1", "a click sets the CVar to the next choice")
+eq(sq.Describe(sq.Get()), "Fair", "and shows it")
+eq(#Stub.proxyCalls, nProxy, "without calling Blizzard's setter")
+Stub.cvars.graphicsShadowQuality = "4"
+eq(sq.Next(sq.Get()), 0, "the unsupported top choice is skipped: Ultra wraps to Low")
+Stub.cvars.graphicsShadowQuality = "0"
+-- Particle Density has a Disabled choice only where secondary lighting isn't supported.
+local pd = infos.PROXY_PARTICLE_DENSITY
+eq(#pd.options(), 6, "Particle Density: six choices without secondary lighting")
+C_VideoOptions = { IsSecondaryLightingSupported = function() return true end }
+eq(#pd.options(), 5, "five with it")
+C_VideoOptions = nil
+
+-- Slider: 0 to 9, shown as 1 to 10.
+qv[1]:SetChecked(true); qv[1].scripts.OnClick(qv[1])
+local vd = QT.all["PROXY_VIEW_DISTANCE@block"]
+eq(vd.min .. "-" .. vd.max .. "/" .. vd.step, "0-9/1", "View Distance slider range")
+eq(vd.Format(vd.Get()), "4", "value 3 shows as 4, like Blizzard's slider")
+Stub.Slash("PROXY_VIEW_DISTANCE@block 7")
+eq(Stub.cvars.graphicsViewDistance, "7", "moving it sets the CVar")
+Stub.Slash("PROXY_VIEW_DISTANCE@block undo")
+eq(Stub.cvars.graphicsViewDistance, "3", "undo puts it back")
+
+-- The Base Game Quality slider is a preset: every row follows it.
+local gqBoxes = Boxes(qFrame.BaseQualityControls.GraphicsQuality)
+gqBoxes[1]:SetChecked(true); gqBoxes[1].scripts.OnClick(gqBoxes[1])
+Stub.Slash("PROXY_GRAPHICS_QUALITY@block 6")
+eq(Stub.cvars.graphicsQuality, "6", "preset slider sets graphicsQuality")
+eq(Stub.cvars.graphicsShadowQuality .. "/" .. Stub.cvars.graphicsViewDistance, "4/4", "and moves the block's rows to that level's values")
+eq(Stub.cvars.raidGraphicsShadowQuality, "1", "leaving the raid tab's rows alone")
+Stub.Slash("PROXY_GRAPHICS_QUALITY@block 0")
+eq(Stub.cvars.graphicsParticleDensity, "1", "a row's minimum quality value is respected")
+Stub.cvars.graphicsShadowQuality, Stub.cvars.graphicsViewDistance = "0", "3"
+Stub.visibleFrames = {}
+end
+QualityTests()
+
 -- An old hand-made SD/HD button (2.0 and earlier) becomes the Character Models button.
 OptionPinsDB.buttons["PROXY_CHARACTER_MODELS_TOGGLE@bubble"] = nil
 OptionPinsDB.buttons.sdhd = { enabled = true, angle = 123 }
@@ -1264,7 +1377,8 @@ eq(_G["OptionPins_PROXY_SELF_CAST_float_Float"]:IsShown(), false, "but stays hid
 local rr = Stub.ShowRow(iAutoLoot)
 local rrb = Boxes(rr)
 eq(rrb[1]:GetChecked() and rrb[2]:GetChecked(), true, "boxes in the Options window show the restored state")
-eq(#QT2.floats, 6, "all six ticked floating buttons restored")
+eq(#QT2.floats, 7, "all seven ticked floating buttons restored")
+check(QT2.all["PROXY_SHADOW_QUALITY@float"] and _G["OptionPins_PROXY_SHADOW_QUALITY_float_Float"]:IsShown(), "Graphics Quality pin is back after a reload")
 local cm2 = _G["OptionPins_PROXY_CHARACTER_MODELS_TOGGLE_bubble_Button"]
 check(QT2.all["PROXY_CHARACTER_MODELS_TOGGLE@bubble"] and cm2:IsShown(), "old SD/HD button carried over as the Character Models button")
 eq(OptionPinsDB.buttons["PROXY_CHARACTER_MODELS_TOGGLE@bubble"].angle, 123, "at the same spot on the ring")

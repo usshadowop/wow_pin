@@ -120,6 +120,15 @@ About 300 settings in Forever's Options window are candidates for a pin:
 - **Character Models is the exception**: it is a proxy setting, but its Blizzard setter only
   calls `C_GameRules.SetSDHDToggleValue`, so Option Pins makes that call itself (the same one
   the Barbershop checkbox makes) and it works without the switch.
+- **The Graphics Quality block** (Options > Graphics: Base Game Quality, Shadow Quality, Liquid
+  Detail, Particle Density, SSAO, Depth Effects, Compute Effects, Texture Resolution, Spell
+  Density, Projected Textures, View Distance and the rest, on both the Base and the Raid and
+  Battleground tab) has boxes just left of each row's label. Blizzard builds that block as one
+  element with its own tabs, so it gets no yellow bracket. Each row is a plain console variable
+  (`graphicsShadowQuality`, `raidGraphicsShadowQuality`...) that Option Pins sets with `SetCVar`,
+  so these work without the Blizzard-code switch. A dropdown's pin skips choices your machine
+  doesn't support; pins for the Raid tab say "Raid" in their name. The Base Game Quality slider
+  is a preset: moving its pin also moves every row to that level, as it does in Options.
 - **Settings that only apply after a restart** (display mode, resolution, anything Blizzard
   marks `ClientRestart`, `GxRestart`, `UIReload` or `UpdateWindow`) have greyed boxes. A quick
   toggle can't apply them.
@@ -194,6 +203,10 @@ It needs `lua5.1` on PATH or `pip install lupa`.
 
 ## Things to verify in game
 
+- **Graphics Quality pins.** A pin changes the setting at once (Options waits for Apply). If the
+  Options window is open at the time, its own dropdown may keep showing the old choice until you
+  reopen the page. The lists of choices are copied from Blizzard's 1.60.1 code; if a row offers
+  different choices in game than its pin does, send a screenshot.
 - **Box placement.** The boxes sit in the 37 px gutter Blizzard leaves left of each setting's
   label, and the second pair on combined rows at the row's right edge. The bracket sits just left
   of them, in the margin, with its label above the section's first row. If anything overlaps on your screen, send a screenshot.

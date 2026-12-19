@@ -80,6 +80,51 @@ local DIRECT = {
 	},
 }
 
+-- Options > Graphics > Graphics Quality (Blizzard_SettingsDefinitions_Shared/Graphics.lua).
+-- That block is one list element with its own Base and Raid tabs, not a row per setting,
+-- so its settings are found through the element's data instead of the row hook. Each is a
+-- proxy whose setter is a plain SetCVar on "graphics<suffix>" (raid tab: "raidGraphics<suffix>"),
+-- so Option Pins makes that SetCVar itself and needs no "Blizzard code" switch.
+-- `key` is the control frame's name inside the block. Dropdown choices are Blizzard's lists
+-- (value 0, 1, 2... in order): the global string for the label, and an English fallback.
+local LOW, FAIR, MEDIUM = { "VIDEO_OPTIONS_LOW", "Low" }, { "VIDEO_OPTIONS_FAIR", "Fair" }, { "VIDEO_OPTIONS_MEDIUM", "Medium" }
+local HIGH, ULTRA = { "VIDEO_OPTIONS_HIGH", "High" }, { "VIDEO_OPTIONS_ULTRA", "Ultra" }
+local DISABLED, ENABLED = { "VIDEO_OPTIONS_DISABLED", "Disabled" }, { "VIDEO_OPTIONS_ENABLED", "Enabled" }
+local QUALITY = {
+	{ key = "GraphicsQuality", suffix = "Quality", preset = true },
+	{ key = "ShadowQuality", suffix = "ShadowQuality", choices = { LOW, FAIR, MEDIUM, HIGH, ULTRA, { "VIDEO_OPTIONS_ULTRA_HIGH", "Ultra High" } } },
+	{ key = "LiquidDetail", suffix = "LiquidDetail", choices = { LOW, FAIR, MEDIUM, HIGH } },
+	{ key = "PBRLiquidDetail", suffix = "PBRLiquidDetail", choices = { LOW, HIGH, ULTRA } },
+	{ key = "ParticleDensity", suffix = "ParticleDensity", choices = function()
+		local vo = C_VideoOptions
+		if vo and type(vo.IsSecondaryLightingSupported) == "function" and vo.IsSecondaryLightingSupported() then
+			return { LOW, FAIR, MEDIUM, HIGH, ULTRA }
+		end
+		return { DISABLED, LOW, FAIR, MEDIUM, HIGH, ULTRA }
+	end },
+	{ key = "SSAO", suffix = "SSAO", choices = { DISABLED, LOW, MEDIUM, HIGH, ULTRA } },
+	{ key = "DepthEffects", suffix = "DepthEffects", choices = { DISABLED, LOW, MEDIUM, HIGH } },
+	{ key = "ComputeEffects", suffix = "ComputeEffects", choices = { LOW, FAIR, MEDIUM, HIGH, ULTRA } },
+	{ key = "OutlineMode", suffix = "OutlineMode", choices = { DISABLED, MEDIUM, HIGH } },
+	{ key = "TextureResolution", suffix = "TextureResolution", choices = { LOW, FAIR, HIGH } },
+	{ key = "SpellDensity", suffix = "SpellDensity", choices = {
+		{ "VIDEO_OPTIONS_SFX_DENSITY_MIN", "Essential" }, { "VIDEO_OPTIONS_SFX_DENSITY_REDUCED", "Reduced" },
+		{ "VIDEO_OPTIONS_SFX_DENSITY_FULL", "Everything" } } },
+	{ key = "ProjectedTextures", suffix = "ProjectedTextures", choices = { DISABLED, ENABLED } },
+	{ key = "LightMode", suffix = "LightMode", choices = { FAIR, MEDIUM, HIGH, ULTRA } },
+	{ key = "ViewDistance", suffix = "ViewDistance" },
+	{ key = "EnvironmentDetail", suffix = "EnvironmentDetail" },
+	{ key = "GroundClutter", suffix = "GroundClutter" },
+}
+
+-- Blizzard greys out choices this machine can't use (IsGraphicsSettingValueSupported
+-- returns an error number for them, 0 when fine); a pin skips them.
+local function QualitySupported(cvar, value, raid)
+	if type(IsGraphicsSettingValueSupported) ~= "function" then return true end
+	local ok, err = pcall(IsGraphicsSettingValueSupported, cvar, value, raid)
+	return not ok or err == nil or err == 0
+end
+
 local function Same(a, b)
 	if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 0.001 end
 	return a == b
@@ -182,7 +227,55 @@ local function Classify(part, category)
 	return info
 end
 
+local function PlusOne(v) return tostring((tonumber(v) or 0) + 1) end
+
+-- Classifies the settings of a Graphics Quality block (data.settings and data.raidSettings,
+-- both keyed by CVar name). Raid-tab settings get "Raid" in front of their name.
+local function ClassifyQuality(data, category)
+	if type(data) ~= "table" or type(data.settings) ~= "table" or type(data.raidSettings) ~= "table" then return false end
+	for _, raid in ipairs({ false, true }) do
+		local settings = raid and data.raidSettings or data.settings
+		for _, q in ipairs(QUALITY) do
+			local cvar = (raid and "raidGraphics" or "graphics") .. q.suffix
+			local setting = settings[cvar]
+			local okV, var
+			if type(setting) == "table" then okV, var = pcall(setting.GetVariable, setting) end
+			if okV and type(var) == "string" and not infos[var] then
+				local okN, n = pcall(setting.GetName, setting)
+				local name = (okN and Text(n)) or q.key
+				local info = {
+					var = var, name = raid and ("Raid " .. name) or name, setting = setting, backing = "quality",
+					cvar = cvar, raid = raid, restart = false, category = category,
+				}
+				if q.choices then
+					info.kind = "cycle"
+					info.options = function()
+						local list = type(q.choices) == "function" and q.choices() or q.choices
+						local out = {}
+						for i, c in ipairs(list) do
+							if QualitySupported(cvar, i - 1, raid) then
+								out[#out + 1] = { value = i - 1, label = Text(_G[c[1]]) or c[2] }
+							end
+						end
+						return out
+					end
+				else
+					-- 0 to 9, shown as 1 to 10 like Blizzard's sliders.
+					info.kind, info.min, info.max, info.step, info.formatter = "slider", 0, 9, 1, PlusOne
+					if q.preset then info.preset = settings end
+				end
+				infos[var] = info
+				infoList[#infoList + 1] = info
+			end
+		end
+	end
+	return true
+end
+
 local function CurrentValue(info)
+	if info.backing == "quality" then
+		return tonumber(GetCVar(info.cvar))
+	end
 	if info.backing == "direct" then
 		local ok, v = pcall(DIRECT[info.var].Get)
 		if ok then return v end
@@ -243,6 +336,9 @@ function QT:OptionAvailable(info)
 	if info.backing == "direct" then
 		return DIRECT[info.var].Available()
 	end
+	if info.backing == "quality" and GetCVar(info.cvar) == nil then
+		return false, "this client doesn't have this graphics setting"
+	end
 	if info.backing == "proxy" and not self:DB().allowProxy then
 		return false, "runs Blizzard code to apply; tick 'Allow settings that run Blizzard code' in the Option Pins menu to use it"
 	end
@@ -263,6 +359,21 @@ local function Apply(info, value)
 		local s
 		if type(cv) == "boolean" then s = cv and "1" or "0" else s = tostring(cv) end
 		ok = pcall(SetCVar, info.var, s)
+	elseif info.backing == "quality" then
+		ok = pcall(SetCVar, info.cvar, tostring(value))
+		-- The Base / Raid Game Quality slider is a preset: Blizzard then moves every row of the
+		-- block to that level's value (OnGCChanged in Graphics.lua). Same here.
+		if ok and info.preset and type(GetGraphicsCVarValueForQualityLevel) == "function" then
+			for cvar, s in pairs(info.preset) do
+				if cvar ~= info.cvar then
+					local okN, n = pcall(GetGraphicsCVarValueForQualityLevel, cvar, value, info.raid)
+					if okN and type(n) == "number" then
+						local floor = type(s) == "table" and tonumber(s.minQualityValue) or -1
+						pcall(SetCVar, cvar, tostring(math.max(n, floor)))
+					end
+				end
+			end
+		end
 	elseif info.backing == "direct" then
 		local okA = DIRECT[info.var].Available()
 		if not okA then return false end
@@ -412,6 +523,7 @@ function QT:ScanOptions()
 				for _, init in ipairs(inits) do
 					local data = type(init) == "table" and init.data
 					for _, part in ipairs(Parts(data)) do Classify(part, okN and catName or nil) end
+					ClassifyQuality(data, okN and catName or nil)
 				end
 			end
 		end
@@ -577,6 +689,57 @@ local function Decorate(row, initializer)
 	f:SetPoint("BOTTOMRIGHT", boxes[3], "BOTTOMLEFT", -3, -2)
 	f:SetWidth(LINE_W)
 	if second then f:Show() else f:Hide() end
+end
+
+-- The Graphics Quality block: one pair of boxes left of each row's label, on both tabs.
+-- The block is a single list element, so there is no row hook to hang this on; it is found
+-- among the list's visible frames while the Options window is open (see the overlay's
+-- OnUpdate below). Nothing is stored on Blizzard's frames here either.
+local function DecorateQuality(frame)
+	local init = type(frame.GetElementData) == "function" and frame:GetElementData()
+	local data = type(init) == "table" and init.data
+	if not ClassifyQuality(data) then return end
+	for _, raid in ipairs({ false, true }) do
+		local group = raid and frame.RaidQualityControls or frame.BaseQualityControls
+		local settings = raid and data.raidSettings or data.settings
+		for _, q in ipairs(QUALITY) do
+			local control = type(group) == "table" and group[q.key]
+			local setting = settings[(raid and "raidGraphics" or "graphics") .. q.suffix]
+			local okV, var
+			if type(setting) == "table" then okV, var = pcall(setting.GetVariable, setting) end
+			local info = okV and infos[var]
+			if type(control) == "table" and control.Text and info and info.setting == setting then
+				local boxes = rowBoxes[control]
+				if not boxes then
+					boxes = { CreateBox(control), CreateBox(control, true) }
+					rowBoxes[control] = boxes
+				end
+				if boxes[1].info ~= info then
+					local level = (control.GetFrameLevel and control:GetFrameLevel() or 0) + 10
+					for j, box in ipairs(boxes) do
+						box.info = info
+						box.kind = KIND_PAIRS[info.kind][j]
+						box:SetFrameLevel(level)
+						box:ClearAllPoints()
+						box:SetPoint("RIGHT", control.Text, "LEFT", j == 1 and -21 or -4, 0)
+						RefreshBox(box)
+					end
+				end
+			end
+		end
+	end
+end
+
+function QT:UpdateQualityBoxes()
+	if not (SettingsPanel and type(SettingsPanel.GetSettingsList) == "function") then return end
+	local okL, list = pcall(SettingsPanel.GetSettingsList, SettingsPanel)
+	local sb = okL and type(list) == "table" and list.ScrollBox
+	if not sb or type(sb.EnumerateFrames) ~= "function" then return end
+	local okE, iter, state, start = pcall(sb.EnumerateFrames, sb)
+	if not okE or type(iter) ~= "function" then return end
+	for _, frame in iter, state, start do
+		if type(frame) == "table" and type(frame.BaseQualityControls) == "table" then DecorateQuality(frame) end
+	end
 end
 
 -------------------------------------------------------------------------------
@@ -785,6 +948,8 @@ do
 			elapsed = 0
 			local ok, err = pcall(QT.UpdateSectionFrames, QT)
 			if not ok and QT.debug then QT.Print("section brackets: " .. tostring(err)) end
+			ok, err = pcall(QT.UpdateQualityBoxes, QT)
+			if not ok and QT.debug then QT.Print("graphics quality boxes: " .. tostring(err)) end
 		end)
 	end
 end
