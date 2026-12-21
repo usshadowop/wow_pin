@@ -1013,7 +1013,16 @@ local function RegisterAddOnPage()
 		and Settings.CreateCheckbox and Settings.RegisterAddOnCategory) then
 		return
 	end
-	local db = QT:DB()
+	-- The page keeps the tables it is given, but the layout in use can change (Core.lua,
+	-- SetPerCharacter), so it gets stand-ins that look the current one up each time.
+	local function Live(get)
+		return setmetatable({}, {
+			__index = function(_, k) return get()[k] end,
+			__newindex = function(_, k, v) get()[k] = v end,
+		})
+	end
+	local db = Live(function() return QT:DB() end)
+	local stack = Live(function() return QT:DB().stack end)
 	local category = Settings.RegisterVerticalLayoutCategory("Option Pins")
 	local function Add(variable, key, tbl, name, default, tooltip, onChange)
 		local setting = Settings.RegisterAddOnSetting(category, variable, key, tbl, "boolean", name, default)
@@ -1027,14 +1036,17 @@ local function RegisterAddOnPage()
 		function() QT:Refresh() end)
 	Add("OptionPins_Locked", "locked", db, "Lock buttons and sliders in place",
 		false, "Stops them being dragged by accident.")
-	Add("OptionPins_Stack", "enabled", db.stack, "Stack minimap buttons into one",
+	Add("OptionPins_PerCharacter", "perCharacter", OptionPinsDB, "Separate layout for each character",
+		false, "Off: every character shares one layout. On: each character has its own pins, positions and Option Pins switches, starting from a copy of the shared layout. Unticking goes back to the shared layout and keeps each character's own for next time. This box itself applies to all characters. Same as /pins percharacter on and off.",
+		function() QT:SetPerCharacter(OptionPinsDB.perCharacter) end)
+	Add("OptionPins_Stack", "enabled", stack, "Stack minimap buttons into one",
 		false, "Fold all Option Pins minimap buttons into one dot with three dots in it. Click it to fan them out; click again to fold them back.",
-		function() QT:SetStacked(db.stack.enabled) end)
+		function() QT:SetStacked(stack.enabled) end)
 	-- The fan's pixel spacing, as sliders (same values as /pins fan).
 	if Settings.CreateSlider and Settings.CreateSliderOptions then
 		local F = QT.FAN
 		local function AddFanSlider(variable, key, name, default, tooltip)
-			local setting = Settings.RegisterAddOnSetting(category, variable, key, db.stack, "number", name, default)
+			local setting = Settings.RegisterAddOnSetting(category, variable, key, stack, "number", name, default)
 			local options = Settings.CreateSliderOptions(F.min, F.max, 1)
 			local right = MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label
 				and MinimalSliderWithSteppersMixin.Label.Right
@@ -1077,6 +1089,21 @@ local function MigrateSDHD()
 		db.buttons[key] = { enabled = true, angle = old.angle }
 	end
 	db.buttons.sdhd = nil
+end
+
+-- The page's own switches, to redraw when the layout behind them changes.
+local LAYOUT_SETTINGS = { "OptionPins_Shown", "OptionPins_Locked", "OptionPins_Stack",
+	"OptionPins_FanSpacing", "OptionPins_FanDistance", "OptionPins_AllowProxy" }
+
+-- Another layout is in use: add controls it has that weren't made yet, and bring the boxes
+-- in the Options window and our own page in step.
+function QT:OnLayoutChanged()
+	MigrateSDHD()
+	if scanned then self:RestoreOptions() end
+	self:RefreshOptionBoxes()
+	if Settings and Settings.NotifyUpdate then
+		for _, variable in ipairs(LAYOUT_SETTINGS) do pcall(Settings.NotifyUpdate, variable) end
+	end
 end
 
 function QT:OnLoaded()

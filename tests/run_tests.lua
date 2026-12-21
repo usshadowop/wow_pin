@@ -1427,5 +1427,84 @@ local nFloats, nBlocks, nBubbles = #QT2.floats, #QT2.blocks, #QT2.toggles
 Stub.Fire("SETTINGS_LOADED")
 eq(#QT2.floats .. "/" .. #QT2.blocks .. "/" .. #QT2.toggles, nFloats .. "/" .. nBlocks .. "/" .. nBubbles, "a second settings-loaded event creates no duplicates")
 
+-- Separate layout for each character ------------------------------------------------
+;(function() -- (own function: the main chunk is at Lua's limit of 200 locals)
+	local function Reload() -- a fresh client session with the saved tables as they are
+		Stub.frames = { UIParent, Minimap }
+		SettingsListElementMixin.Init = Stub.origRowInit
+		Stub.addonCategories = {}
+		OptionPins = nil
+		Stub.LoadAddon(addonDir, "Option_Pins")
+		return OptionPins
+	end
+	local shared = OptionPinsDB
+	local Q = QT2
+	local page = Stub.addonSettings
+	local FLOAT = "OptionPins_autoLootDefault_float_Float"
+	local BLOCK = "OptionPins_maxFPS_block_Block"
+	eq(OptionPinsCharDB, nil, "off by default: nothing saved per character")
+	eq(page.OptionPins_PerCharacter:GetValue(), false, "the Options page has the box, unticked")
+	shared.undo.Brightness = 42
+	Q:Settings("maxFPS@block").pos = { "CENTER", "CENTER", 11, 12 }
+	shared.sliderPos = { "TOPLEFT", "BOTTOMLEFT", 1, 2 }
+	Q:SetPerCharacter(false)
+
+	-- Ticking: this character starts from a copy of the shared layout.
+	page.OptionPins_PerCharacter:SetValue(true)
+	local hero = OptionPinsCharDB
+	check(type(hero) == "table" and hero ~= shared and Q:DB() == hero, "ticked: the character's own table is in use")
+	eq(shared.perCharacter, true, "the switch is saved for the account")
+	eq(tostring(hero.perCharacter) .. "/" .. tostring(hero.undo), "nil/nil", "switch and undo points stay out of the character's file")
+	eq(_G[FLOAT]:IsShown(), true, "same pins showing after ticking")
+	check(hero.blocks["maxFPS@block"].pos ~= shared.blocks["maxFPS@block"].pos and hero.blocks["maxFPS@block"].pos[3] == 11, "positions are copied, not shared")
+
+	-- Changes on this character leave the shared layout alone.
+	Q:SetEnabled("autoLootDefault@float", false)
+	Q:Settings("maxFPS@block").pos = { "CENTER", "CENTER", 99, 98 }
+	hero.sliderPos = { "TOPLEFT", "BOTTOMLEFT", 71, 72 }
+	Q:Settings("music").angle = 45
+	page.OptionPins_Locked:SetValue(true)
+	page.OptionPins_FanSpacing:SetValue(50)
+	eq(tostring(hero.locked) .. "/" .. tostring(shared.locked), "true/false", "the page's switches write to the character's layout")
+	check(hero.stack.gap == 50 and shared.stack.gap ~= 50, "and so do its fan sliders")
+	eq(shared.floats["autoLootDefault@float"].enabled, true, "removing a pin leaves the shared layout's pin")
+	eq(Q:GetUndo(Q.all.brightness), 42, "undo points are still there")
+
+	-- Unticking puts the shared layout back on screen at once, and keeps the character's.
+	page.OptionPins_PerCharacter:SetValue(false)
+	eq(Q:DB(), shared, "unticked: back on the shared layout")
+	eq(OptionPinsCharDB, hero, "the character's own is kept")
+	eq(_G[FLOAT]:IsShown(), true, "the shared pin is back")
+	eq(_G[BLOCK].points[1][4], 11, "blocks move to the shared position")
+	eq(Q.panel.points[1][4], 1, "and so does the slider panel")
+	eq(page.OptionPins_Locked:GetValue(), false, "the page shows the shared switches")
+
+	Stub.Slash("percharacter on")
+	eq(Q:DB(), hero, "/pins percharacter on: the kept layout is used, not a new copy")
+	eq(_G[FLOAT]:IsShown(), false, "its removed pin is hidden")
+	eq(_G[BLOCK].points[1][4], 99, "its block position is used")
+	eq(Q.panel.points[1][4], 71, "its panel position is used")
+	onRing(Q.buttons.music, 45, 130, "its minimap angle is used")
+
+	-- Reload on this character, then log in on another one that has no layout yet.
+	Q = Reload()
+	eq(Q:DB(), hero, "the character's layout is loaded after a reload")
+	eq(Q.all["autoLootDefault@float"], nil, "its removed pin is not made")
+	-- The shared layout has a pin that was never made this session: unticking makes it.
+	Q:SetPerCharacter(false)
+	check(Q.all["autoLootDefault@float"] and _G[FLOAT]:IsShown(), "unticking makes pins only the shared layout has")
+	local boxes = Boxes(Stub.ShowRow(iAutoLoot))
+	eq(boxes[1]:GetChecked(), true, "its box in Options is ticked")
+	Q:SetPerCharacter(true)
+	eq(boxes[1]:GetChecked(), false, "and unticks at once with the character's layout")
+	OptionPinsCharDB = nil
+	Q = Reload()
+	check(OptionPinsCharDB ~= hero and _G[FLOAT]:IsShown(), "another character starts from the shared layout")
+	eq(OptionPinsCharDB.blocks["maxFPS@block"].pos[3], 11, "with its positions")
+	eq(hero.blocks["maxFPS@block"].pos[3], 99, "and doesn't touch the first character's")
+	Stub.Slash("percharacter off")
+	eq(OptionPinsDB.perCharacter, false, "/pins percharacter off")
+end)()
+
 io.write(string.format("%d passed, %d failed\n", passes, failures))
 return failures > 0

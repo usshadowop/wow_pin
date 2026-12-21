@@ -54,13 +54,19 @@ local DEFAULTS = {
 	floats = {},       -- float key  -> { enabled, pos }
 	sliders = {},      -- slider key -> { enabled }
 	blocks = {},       -- block key  -> { enabled, pos }
-	undo = {},         -- setting (undo key) -> value to undo back to
 	sliderPos = false, -- slider panel { point, relPoint, x, y } relative to UIParent; false = default
 	sliderCollapsed = false, -- slider panel folded down to its header
 	stack = {},        -- { enabled, angle, open }: minimap buttons stacked into one "..." dot
 }
 
-local db -- OptionPinsDB after ADDON_LOADED
+--[[
+	Two saved tables. OptionPinsDB is the account's: the layout every character shares, plus
+	two things that are never per character: `perCharacter` (the "own layout for each
+	character" switch) and `undo` (setting -> value to undo back to; it belongs to the game
+	setting, not to a layout). OptionPinsCharDB is this character's own layout, used while
+	the switch is on and kept, unused, while it is off.
+]]
+local db -- the layout in use, after ADDON_LOADED
 function QT:DB() return db end
 
 local POLL = 0.5     -- seconds between re-reads of every setting
@@ -159,8 +165,8 @@ function QT:IsEnabled(key)
 end
 
 -- Undo points are shared by every control for the same setting (a panel row and a block).
-function QT:GetUndo(def) return db.undo[def.undoKey or def.key] end
-function QT:SetUndo(def, v) db.undo[def.undoKey or def.key] = v end
+function QT:GetUndo(def) return OptionPinsDB.undo[def.undoKey or def.key] end
+function QT:SetUndo(def, v) OptionPinsDB.undo[def.undoKey or def.key] = v end
 
 -------------------------------------------------------------------------------
 -- Minimap buttons
@@ -587,6 +593,72 @@ function QT:ResetPositions()
 end
 
 -------------------------------------------------------------------------------
+-- One layout for every character, or one each
+-------------------------------------------------------------------------------
+
+local function Copy(v)
+	if type(v) ~= "table" then return v end
+	local t = {}
+	for k, x in pairs(v) do t[k] = Copy(x) end
+	return t
+end
+
+-- Points `db` at the layout in use. A character's own layout starts as a copy of the
+-- shared one, so nothing moves on screen until something is changed.
+local function UseLayout()
+	local account = OptionPinsDB
+	account.undo = account.undo or {}
+	if account.perCharacter then
+		if type(OptionPinsCharDB) ~= "table" then
+			OptionPinsCharDB = Copy(account)
+			OptionPinsCharDB.perCharacter, OptionPinsCharDB.undo = nil, nil
+		end
+		db = OptionPinsCharDB
+	else
+		db = account
+	end
+	for k, v in pairs(DEFAULTS) do
+		if db[k] == nil then db[k] = (type(v) == "table") and {} or v end
+	end
+	Stack()
+	-- 1.1/1.2 kept undo points inside db.sliders[key].revert.
+	for key, s in pairs(db.sliders) do
+		if s.revert ~= nil then
+			local def = QT.all[key]
+			account.undo[(def and def.undoKey) or key] = s.revert
+			s.revert = nil
+		end
+	end
+end
+
+-- Creates or re-places every known control from the layout in use.
+local function SetupAll()
+	for _, kind in ipairs(QT.kindOrder) do
+		local k = QT.kinds[kind]
+		for _, def in ipairs(k.list) do
+			if k.Setup then k.Setup(def) end
+		end
+	end
+end
+
+function QT:IsPerCharacter() return OptionPinsDB.perCharacter == true end
+
+-- Switches between the shared layout and this character's own, at once. Neither is deleted.
+function QT:SetPerCharacter(on)
+	OptionPinsDB.perCharacter = on and true or false
+	local old = db
+	UseLayout()
+	if db == old then return end
+	SetupAll()
+	self:PlaceAll()
+	if self.PlaceSliderPanel then self:PlaceSliderPanel() end
+	if self.OnLayoutChanged then self:OnLayoutChanged() end
+	self:Refresh()
+	Print(on and "each character now has its own layout. Changes here affect only this character."
+		or "all characters now share one layout. This character's own layout is kept in case you switch back.")
+end
+
+-------------------------------------------------------------------------------
 -- The menu: tick the buttons and sliders you want
 -------------------------------------------------------------------------------
 
@@ -919,6 +991,10 @@ SlashCmdList["OPTIONPINS"] = function(msg)
 		if arg == "" then on = not Stack().enabled else on = (arg ~= "off") end
 		QT:SetStacked(on)
 		Print(on and "minimap buttons stacked into one dot. Click it to fan them out." or "minimap buttons unstacked.")
+	elseif cmd == "percharacter" then
+		local arg = rest:lower()
+		if arg == "on" or arg == "off" then QT:SetPerCharacter(arg == "on") end
+		Print("separate layout for each character is " .. (QT:IsPerCharacter() and "on" or "off") .. ". /pins percharacter on|off changes it.")
 	elseif cmd == "collapse" or cmd == "expand" then
 		if QT.SetSlidersCollapsed then QT:SetSlidersCollapsed(cmd == "collapse") end
 	elseif cmd == "blizzard" or cmd == "proxy" then
@@ -927,7 +1003,7 @@ SlashCmdList["OPTIONPINS"] = function(msg)
 		local t, k = rest:match("^(%S+)%s+(%S+)$")
 		BindKey(t and t:lower(), k)
 	else
-		Print("commands: /pins (menu), /pins options, /pins <toggle> [value], /pins <slider> <value>|undo, enable|disable <name>, list, show, hide, stack on|off, fan <spacing> [distance], collapse, expand, lock, unlock, reset, blizzard on|off, sound on|off, announce on|off, key <toggle> <KEY>")
+		Print("commands: /pins (menu), /pins options, /pins <toggle> [value], /pins <slider> <value>|undo, enable|disable <name>, list, show, hide, stack on|off, fan <spacing> [distance], percharacter on|off, collapse, expand, lock, unlock, reset, blizzard on|off, sound on|off, announce on|off, key <toggle> <KEY>")
 	end
 end
 
@@ -965,26 +1041,9 @@ ev:SetScript("OnEvent", function(self, event, arg1, ...)
 		end
 		QuickToggleDB = nil
 		OptionPinsDB = OptionPinsDB or {}
-		db = OptionPinsDB
-		for k, v in pairs(DEFAULTS) do
-			if db[k] == nil then db[k] = (type(v) == "table") and {} or v end
-		end
-		Stack()
-		-- 1.1/1.2 kept undo points inside db.sliders[key].revert.
-		for key, s in pairs(db.sliders) do
-			if s.revert ~= nil then
-				local def = QT.all[key]
-				db.undo[(def and def.undoKey) or key] = s.revert
-				s.revert = nil
-			end
-		end
-		for _, kind in ipairs(QT.kindOrder) do
-			local k = QT.kinds[kind]
-			for _, def in ipairs(k.list) do
-				if k.Setup then k.Setup(def) end
-				RegisterDefEvents(def)
-			end
-		end
+		UseLayout()
+		SetupAll()
+		for _, def in pairs(QT.all) do RegisterDefEvents(def) end
 		if QT.OnLoaded then QT:OnLoaded() end
 	elseif not db then
 		return

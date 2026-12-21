@@ -85,6 +85,15 @@ minimap button, it becomes the Character Models minimap button at the same spot.
 | Drag a button, block or the panel | move it (minimap buttons slide around the ring) |
 | Right-click any control, or `/pins` | the menu: every control you've added, by kind, with a tick to show or hide each; lock; reset positions; allow settings that run Blizzard code; a button to open Options and add more |
 
+Your pins and where you put them are shared by all characters on the account. To give each
+character its own, tick **Separate layout for each character** in Options > AddOns > Option Pins.
+Each character then starts from a copy of the shared layout, and what you change on one stays on
+that one: pins, positions, and Option Pins's own switches. Untick it and everyone is back on the
+shared layout; each character's own is kept for next time. The shared layout is saved in
+`WTF\Account\<account>\SavedVariables\Option_Pins.lua`, a character's own in the
+`SavedVariables` folder inside that character's folder. Undo points belong to the game setting,
+so they are always shared.
+
 Options > AddOns > Option Pins has the same main switches: show everything, lock, stack the
 minimap buttons, **Fan spacing** and **Fan distance** sliders (20 to 80 px, default 34) for the
 stacked dot's fan, and allow settings that run Blizzard code.
@@ -105,6 +114,7 @@ Chat commands:
 | `/pins show`, `/pins hide` | everything at once |
 | `/pins stack on\|off` | stack the minimap buttons into one dot, or unstack them (`/pins stack` toggles) |
 | `/pins fan <spacing> [distance]` | tune the fan: px between fanned dots (centre to centre) and px out from the ring, each 20 to 80; default 34 and 34. `/pins fan` shows the current numbers, `/pins fan reset` restores the defaults; the same two numbers are sliders on Options > AddOns > Option Pins |
+| `/pins percharacter on\|off` | a separate layout for each character, or one shared by all (off by default) |
 | `/pins collapse`, `/pins expand` | fold the shared slider panel down to its header, or open it again |
 | `/pins lock`, `/pins unlock`, `/pins reset` | lock, unlock, or put everything back at its default spot |
 | `/pins blizzard on\|off` | allow settings that run Blizzard code (see below) |
@@ -213,6 +223,8 @@ It needs `lua5.1` on PATH or `pip install lupa`.
 
 ## Things to verify in game
 
+- **Separate layout for each character.** Ticking or unticking it should change the pins at once, and
+  the other switches on the Option Pins page should follow. If a switch there looks stale, reopen the page.
 - **Graphics Quality pins.** A pin changes the setting at once (Options waits for Apply). If the
   Options window is open at the time, its own dropdown may keep showing the old choice until you
   reopen the page. The lists of choices are copied from Blizzard's 1.60.1 code; if a row offers
