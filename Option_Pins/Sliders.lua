@@ -9,6 +9,14 @@
 
 	    Brightness  [=====o=====]  50%  (undo)
 
+	A slider from an Options row that also has a checkbox (Max Foreground FPS) carries
+	that checkbox at its left, as Blizzard's row does:
+
+	    [x] Max Foreground FPS  [=====o=====]  200 FPS  (undo)
+
+	Unticked, the slider is greyed and can't be moved and the value reads "Off", the way
+	Blizzard greys its own slider. Undo puts both the tick and the value back.
+
 	* Drag the slider, click along it, or roll the mouse wheel over it to change the value.
 	  The game setting changes immediately.
 	* The undo button remembers where the setting was before you first moved the slider and
@@ -32,6 +40,7 @@ local LABEL_W = 110
 local SLIDER_W = 110
 local VALUE_W = 40
 local UNDO_W = 20
+local CHECK_W = 22 -- the checkbox column of checkbox-plus-slider rows
 local ROW_W = LABEL_W + 4 + SLIDER_W + 6 + VALUE_W + 2 + UNDO_W
 local PANEL_W = PAD + ROW_W + PAD
 
@@ -70,6 +79,10 @@ end
 		Get = function() return number end,      -- optional, default tonumber(GetCVar(cvar))
 		Set = function(v) end,                   -- optional, default SetCVar(cvar, v); return false to refuse
 		undoKey = "Brightness",      -- optional, default cvar or key; controls with the same undoKey share an undo point
+		toggle = {                   -- optional: an on/off setting shown as a checkbox left of the label;
+			name = "...", undoKey = "...",  --   off greys the slider. Get, Set (return false to refuse)
+			Get = f, Set = f, IsAvailable = f,  --   and IsAvailable as above.
+		},
 		IsAvailable = function() return ok, reason end, -- optional, default: the cvar exists
 		events = { "CVAR_UPDATE" },  -- optional, default as shown
 	}
@@ -127,6 +140,33 @@ local function Write(def, v)
 	return false
 end
 
+-- The on/off part of a checkbox-plus-slider setting: writes it and checks the game took it.
+local function WriteToggle(def, on)
+	local t = def.toggle
+	local ok, res = pcall(t.Set, on)
+	if ok and res ~= false and t.Get() == on then return true end
+	if ok and res == false then return false end -- Set refused and said why
+	if not warned[t.undoKey] then
+		warned[t.undoKey] = true
+		QT.Print(t.name .. ": the game did not accept the change. Try the same setting in the Options window.")
+	end
+	return false
+end
+
+-- The checkbox's state: true / false, or nil for a slider without one.
+local function ToggleOn(def)
+	if not def.toggle then return nil end
+	return def.toggle.Get() == true
+end
+
+local function HasUndo(def)
+	return QT:GetUndo(def) ~= nil or (def.toggle ~= nil and QT:GetUndo(def.toggle) ~= nil)
+end
+
+local function RowWidth(def)
+	return def.toggle and (ROW_W + CHECK_W) or ROW_W
+end
+
 -------------------------------------------------------------------------------
 -- Rows (used by the shared panel and by blocks)
 -------------------------------------------------------------------------------
@@ -135,10 +175,14 @@ local function UndoTooltip(btn)
 	if not GameTooltip then return end
 	local def = btn.def
 	local undo = QT:GetUndo(def)
+	local undoOn = def.toggle and QT:GetUndo(def.toggle)
 	GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
 	GameTooltip:ClearLines()
 	GameTooltip:AddLine("Undo " .. def.name)
-	if undo ~= nil then
+	if undoOn ~= nil then
+		GameTooltip:AddLine("Back to " .. (undoOn and "ticked" or "unticked") .. (undo ~= nil and (" at " .. def.Format(undo)) or "")
+			.. ", where it was before you changed it.", 1, 1, 1, true)
+	elseif undo ~= nil then
 		GameTooltip:AddLine("Back to " .. def.Format(undo) .. ", where it was before you moved the slider.", 1, 1, 1, true)
 	else
 		GameTooltip:AddLine("Nothing to undo yet. Move the slider first.", 0.6, 0.6, 0.6, true)
@@ -155,7 +199,25 @@ local function SliderTooltip(sl)
 	GameTooltip:AddDoubleLine(def.name, def.Format(def.Get()), 1, 0.82, 0, 1, 1, 1)
 	local ok, reason = QT:Available(def)
 	if not ok then GameTooltip:AddLine(reason or "Not available.", 1, 0.3, 0.3, true) end
-	GameTooltip:AddLine("Drag, click, or use the mouse wheel to adjust.", 0.6, 1, 0.6)
+	if ToggleOn(def) == false then
+		GameTooltip:AddLine("Off. Tick the box to turn it on and use the slider.", 0.6, 0.6, 0.6, true)
+	else
+		GameTooltip:AddLine("Drag, click, or use the mouse wheel to adjust.", 0.6, 1, 0.6)
+	end
+	GameTooltip:AddLine("Right-click for the menu.", 0.5, 0.5, 0.5)
+	GameTooltip:Show()
+end
+
+local function CheckTooltip(cb)
+	if not GameTooltip then return end
+	local def = cb.def
+	local on = ToggleOn(def)
+	GameTooltip:SetOwner(cb, "ANCHOR_RIGHT")
+	GameTooltip:ClearLines()
+	GameTooltip:AddDoubleLine(def.toggle.name, on and "on" or "off", 1, 0.82, 0, 1, 1, 1)
+	local ok, reason = def.toggle.IsAvailable()
+	if not ok then GameTooltip:AddLine(reason or "Not available.", 1, 0.3, 0.3, true) end
+	GameTooltip:AddLine(on and "Click to turn it off." or "Click to turn it on.", 0.6, 1, 0.6)
 	GameTooltip:AddLine("Right-click for the menu.", 0.5, 0.5, 0.5)
 	GameTooltip:Show()
 end
@@ -174,7 +236,23 @@ local function UpdateRow(row)
 	end
 	row.last = v
 	row.value:SetText(def.Format(v))
-	row.undoOn = QT:GetUndo(def) ~= nil
+	local on = ToggleOn(def)
+	row.lastOn = on
+	if on ~= nil then
+		row.check:SetChecked(on)
+		if def.toggle.IsAvailable() then row.check:Enable() else row.check:Disable() end
+		if on then
+			row.slider:Enable()
+			row.slider:SetAlpha(1)
+			row.value:SetTextColor(1, 1, 1)
+		else
+			row.slider:Disable()
+			row.slider:SetAlpha(0.4)
+			row.value:SetText("Off")
+			row.value:SetTextColor(0.5, 0.5, 0.5)
+		end
+	end
+	row.undoOn = HasUndo(def)
 	if row.undoOn then
 		row.undo:Enable()
 		row.undo.icon:SetAlpha(1)
@@ -185,6 +263,7 @@ local function UpdateRow(row)
 	if GameTooltip then
 		if GameTooltip:IsOwned(row.undo) then UndoTooltip(row.undo) end
 		if GameTooltip:IsOwned(row.slider) then SliderTooltip(row.slider) end
+		if row.check and GameTooltip:IsOwned(row.check) then CheckTooltip(row.check) end
 	end
 end
 
@@ -192,6 +271,7 @@ end
 local function OnSliderChanged(sl, value)
 	if sl.syncing then return end
 	local def = sl.def
+	if ToggleOn(def) == false then UpdateRow(sl.row); return end -- greyed while unticked
 	value = Clamp(def, value)
 	local cur = def.Get()
 	if cur == nil or Same(cur, value) then return end
@@ -210,11 +290,29 @@ local function OpenMenuFrom(owner)
 	QT:OpenMenu(owner)
 end
 
+-- Ticks or unticks a checkbox-plus-slider setting, keeping an undo point like the slider's.
+local function SetToggle(def, on)
+	local cur = ToggleOn(def)
+	if cur == on then return true end
+	local revert = QT:GetUndo(def.toggle)
+	if revert == nil then revert = cur end
+	if not WriteToggle(def, on) then return false end
+	if revert == on then revert = nil end -- clicked back to where it started
+	QT:SetUndo(def.toggle, revert)
+	local db = QT:DB()
+	if db.sound and PlaySound and SOUNDKIT then
+		PlaySound(on and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+	end
+	if db.announce then QT.Print(def.toggle.name .. ": " .. (on and "on" or "off") .. ".") end
+	return true
+end
+
 -- Builds one row inside `parent`; positions are relative to the row's own frame.
 local function CreateRow(def, parent, globalBase)
 	local row = { def = def }
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(ROW_W, ROW_H)
+	local x0 = def.toggle and CHECK_W or 0
+	f:SetSize(RowWidth(def), ROW_H)
 	f:EnableMouse(true)
 	f:SetScript("OnMouseUp", function(self, button)
 		if button == "RightButton" then OpenMenuFrom(parent) end
@@ -227,7 +325,34 @@ local function CreateRow(def, parent, globalBase)
 	if row.label.SetWordWrap then row.label:SetWordWrap(false) end
 	row.label:SetTextColor(QT.YELLOW[1], QT.YELLOW[2], QT.YELLOW[3])
 	row.label:SetText(def.name)
-	row.label:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -5)
+	row.label:SetPoint("TOPLEFT", f, "TOPLEFT", x0, -5)
+
+	if def.toggle then
+		local cb = CreateFrame("CheckButton", globalBase .. "_Check", f)
+		cb.def, cb.row = def, row
+		cb:SetSize(20, 20)
+		cb:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
+		cb:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
+		cb:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
+		cb:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
+		cb:SetDisabledCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check-Disabled")
+		cb:SetMotionScriptsWhileDisabled(true)
+		cb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		cb:SetScript("OnClick", function(self, button)
+			if button == "RightButton" then
+				self:SetChecked(ToggleOn(def)) -- a right-click must not flip it
+				OpenMenuFrom(parent)
+				return
+			end
+			SetToggle(def, self:GetChecked() and true or false)
+			UpdateRow(row)
+			QT:SyncAll() -- other controls for the same settings
+		end)
+		cb:SetScript("OnEnter", CheckTooltip)
+		cb:SetScript("OnLeave", HideTooltip)
+		cb:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -1)
+		row.check = cb
+	end
 
 	-- The classic horizontal slider look (HorizontalSliderTemplate's backdrop and thumb).
 	local sl = CreateFrame("Slider", globalBase .. "_Slider", f, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -256,13 +381,13 @@ local function CreateRow(def, parent, globalBase)
 	end)
 	sl:SetScript("OnEnter", SliderTooltip)
 	sl:SetScript("OnLeave", HideTooltip)
-	sl:SetPoint("TOPLEFT", f, "TOPLEFT", LABEL_W + 4, -3)
+	sl:SetPoint("TOPLEFT", f, "TOPLEFT", x0 + LABEL_W + 4, -3)
 	row.slider = sl
 
 	row.value = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	row.value:SetWidth(VALUE_W)
 	row.value:SetJustifyH("RIGHT")
-	row.value:SetPoint("TOPLEFT", f, "TOPLEFT", LABEL_W + 4 + SLIDER_W + 6, -6)
+	row.value:SetPoint("TOPLEFT", f, "TOPLEFT", x0 + LABEL_W + 4 + SLIDER_W + 6, -6)
 
 	local undo = CreateFrame("Button", globalBase .. "_Undo", f)
 	undo.def, undo.row = def, row
@@ -286,14 +411,14 @@ local function CreateRow(def, parent, globalBase)
 	end)
 	undo:SetScript("OnEnter", UndoTooltip)
 	undo:SetScript("OnLeave", HideTooltip)
-	undo:SetPoint("TOPLEFT", f, "TOPLEFT", ROW_W - UNDO_W, -2)
+	undo:SetPoint("TOPLEFT", f, "TOPLEFT", RowWidth(def) - UNDO_W, -2)
 	row.undo = undo
 
 	return row
 end
 
 local function SetRowShown(row, shown)
-	for _, r in ipairs({ row.frame, row.label, row.slider, row.value, row.undo }) do
+	for _, r in ipairs({ row.frame, row.label, row.slider, row.value, row.undo, row.check }) do
 		if shown then r:Show() else r:Hide() end
 	end
 end
@@ -341,13 +466,17 @@ function QT:UndoSlider(key)
 	local def = SliderDef(key)
 	if not def then return false end
 	local target = self:GetUndo(def)
-	if target == nil then
+	local targetOn = def.toggle and self:GetUndo(def.toggle)
+	if target == nil and targetOn == nil then
 		self.Print(def.name .. ": nothing to undo.")
 		return false
 	end
-	if Write(def, target) then
-		self:SetUndo(def, nil)
-		if self:DB().announce then self.Print(def.name .. ": back to " .. def.Format(target) .. ".") end
+	-- The value first: while the box is unticked the game still keeps the slider's value.
+	if target ~= nil and Write(def, target) then self:SetUndo(def, nil) end
+	if targetOn ~= nil and WriteToggle(def, targetOn) then self:SetUndo(def.toggle, nil) end
+	if self:DB().announce then
+		local on = ToggleOn(def)
+		self.Print(def.name .. ": back to " .. ((on == false) and "off" or def.Format(def.Get())) .. ".")
 	end
 	self:SyncAll()
 	return true
@@ -360,6 +489,10 @@ function QT:SetSlider(key, value)
 	local ok, reason = self:Available(def)
 	if not ok then
 		self.Print(def.name .. ": " .. (reason or "not available here."))
+		return false
+	end
+	if ToggleOn(def) == false then
+		self.Print(def.name .. ": it's off. /pins " .. def.key .. " on turns it on.")
 		return false
 	end
 	local cur = def.Get()
@@ -376,16 +509,25 @@ end
 function QT:SliderCommand(key, rest)
 	local def = SliderDef(key)
 	rest = (rest or ""):lower()
-	if rest == "" then
+	if def.toggle and (rest == "on" or rest == "off") then
+		local ok, reason = def.toggle.IsAvailable()
+		if not ok then
+			self.Print(def.name .. ": " .. (reason or "not available here."))
+		else
+			SetToggle(def, rest == "on")
+		end
+		self:SyncAll()
+	elseif rest == "" then
 		local undo = self:GetUndo(def)
-		self.Print(def.name .. ": " .. def.Format(def.Get())
+		self.Print(def.name .. ": " .. ((ToggleOn(def) == false) and "off, at " or "") .. def.Format(def.Get())
 			.. (undo and (", undo goes back to " .. def.Format(undo)) or "") .. ".")
 	elseif rest == "undo" or rest == "revert" or rest == "back" then
 		self:UndoSlider(key)
 	else
 		local n = tonumber((rest:gsub("%%", "")))
 		if not n or n < def.min or n > def.max then
-			self.Print(string.format("usage: /pins %s <%s> or /pins %s undo", key, def.rangeText, key))
+			self.Print(string.format("usage: /pins %s <%s>%s or /pins %s undo", key, def.rangeText,
+				def.toggle and ", on, off" or "", key))
 			return
 		end
 		if self:SetSlider(key, n) and self:DB().announce then
@@ -478,14 +620,25 @@ function QT:RefreshSliders()
 	if not panel then return end
 	local db = self:DB()
 	local collapsed = db.sliderCollapsed
+	local function Shown(def)
+		return panel.rows[def.key] and db.shown and self:IsEnabled(def.key) and self:Available(def)
+	end
+	-- With any checkbox row showing, the other rows move right by the checkbox column so
+	-- the labels and sliders line up.
+	local wide = false
+	for _, def in ipairs(self.sliders) do
+		if def.toggle and Shown(def) then wide = true end
+	end
+	panel:SetWidth(PANEL_W + (wide and CHECK_W or 0))
 	local n = 0
 	for _, def in ipairs(self.sliders) do
 		local row = panel.rows[def.key]
 		if row then
-			local enabled = db.shown and self:IsEnabled(def.key) and self:Available(def)
+			local enabled = Shown(def)
 			if enabled then
+				local x = PAD + ((wide and not def.toggle) and CHECK_W or 0)
 				row.frame:ClearAllPoints()
-				row.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -HEADER_H - n * ROW_H)
+				row.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", x, -HEADER_H - n * ROW_H)
 				if not collapsed then UpdateRow(row) end
 				n = n + 1
 			end
@@ -511,7 +664,8 @@ end
 -- point is shared, so a block can change a panel row's undo button and the other way round).
 local function SyncRow(row)
 	if row and row.frame:IsShown()
-		and (not Same(row.def.Get(), row.last) or (QT:GetUndo(row.def) ~= nil) ~= row.undoOn) then
+		and (not Same(row.def.Get(), row.last) or HasUndo(row.def) ~= row.undoOn
+			or ToggleOn(row.def) ~= row.lastOn) then
 		UpdateRow(row)
 	end
 end
@@ -578,6 +732,7 @@ local function SetupBlock(def)
 	if not QT.blockFrames[def.key] then
 		local base = "OptionPins_" .. SafeName(def.key)
 		local f = CreateHolder(base .. "_Block", function(pos) QT:Settings(def.key).pos = pos end)
+		f:SetWidth(PAD + RowWidth(def) + PAD)
 		f.row = CreateRow(def, f, base)
 		f.row.frame:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -PAD)
 		QT.blockFrames[def.key] = f

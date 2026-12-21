@@ -9,7 +9,8 @@
 
 	The second box has a blue tint so the two are easy to tell apart. Rows that combine a
 	checkbox with a slider or dropdown get a second pair at the row's right edge for the
-	slider or dropdown part. Hover a box to see what it does.
+	slider or dropdown part; on a checkbox-plus-slider row (Max Foreground FPS) the slider
+	that pair makes carries the row's checkbox too. Hover a box to see what it does.
 
 	Each section's boxes hang off a yellow bracket: "Option Pins" underlined at the top, a
 	vertical bar down the left side to the bottom of the section, and a short branch from
@@ -225,6 +226,15 @@ local function Classify(part, category)
 	infos[var] = info
 	infoList[#infoList + 1] = info
 	return info
+end
+
+-- A checkbox-plus-slider row (Max Foreground FPS...): the slider's controls carry the
+-- checkbox too, as Blizzard's row does. Blizzard greys the slider while the box is off
+-- (SettingsCheckboxSliderControlMixin:EvaluateState), and so do ours.
+local function Link(first, second)
+	if first and second and first.kind == "toggle" and second.kind == "slider" then
+		second.toggle = first
+	end
 end
 
 local function PlusOne(v) return tostring((tonumber(v) or 0) + 1) end
@@ -456,6 +466,15 @@ function QT:EnsureOption(info, kind)
 		common.undoKey = info.var
 		common.Format = function(v) return Describe(info, v) end
 		common.Set = function(v) return Apply(info, v) end
+		local t = info.toggle
+		if t then
+			common.toggle = {
+				name = t.name, undoKey = t.var,
+				Get = function() return CurrentValue(t) end,
+				Set = function(v) return Apply(t, v) end,
+				IsAvailable = function() return QT:OptionAvailable(t) end,
+			}
+		end
 		if kind == "slider" then self:RegisterSlider(common) else self:RegisterBlock(common) end
 	else
 		common.isToggle = (info.kind == "toggle")
@@ -522,7 +541,10 @@ function QT:ScanOptions()
 			if okI and type(inits) == "table" then
 				for _, init in ipairs(inits) do
 					local data = type(init) == "table" and init.data
-					for _, part in ipairs(Parts(data)) do Classify(part, okN and catName or nil) end
+					local parts = Parts(data)
+					local c = {}
+					for i, part in ipairs(parts) do c[i] = Classify(part, okN and catName or nil) end
+					Link(c[1], c[2])
 					ClassifyQuality(data, okN and catName or nil)
 				end
 			end
@@ -651,6 +673,7 @@ local function Decorate(row, initializer)
 	local parts = Parts(data)
 	local first = parts[1] and Classify(parts[1])
 	local second = parts[2] and Classify(parts[2])
+	Link(first, second)
 	if not first and not second and not boxes then return end -- leave rows we never touched alone
 	if not boxes then
 		boxes = { CreateBox(row), CreateBox(row, true), CreateBox(row), CreateBox(row, true) }

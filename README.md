@@ -22,6 +22,15 @@ minimap button that reads HD or SD and switches every character model on a click
 Rows that combine a checkbox with a slider or dropdown get a second pair of boxes at the
 row's right edge for the slider or dropdown part. Hover any box to see what it does.
 
+On a checkbox-plus-slider row such as **Max Foreground FPS**, the floating slider and the
+panel row you get from the right-edge boxes carry the row's checkbox too:
+
+    [x] Max Foreground FPS  [=====o=====]  200 FPS  (undo)
+
+Untick it and the cap is off: the slider greys out and the value reads "Off", the way the
+Options window greys its own slider. Undo puts back both the tick and the value. The left
+boxes still give you a button or minimap button that only flips the checkbox.
+
 So it's clear these boxes come from an add-on, each section's boxes hang off a yellow bracket:
 **Option Pins** in the game's small label font, underlined, with a bar running down from the
 underline to the bottom of the section and a short branch out to each row's boxes. Rows
@@ -90,6 +99,7 @@ Chat commands:
 | `/pins music on\|off` | set it to a specific value |
 | `/pins brightness 60`, `/pins gamma 1.2`, `/pins <slider key> <value>` | set a slider (undoable) |
 | `/pins brightness undo`, `/pins <slider key> undo` | undo |
+| `/pins <slider key> on\|off` | tick or untick the checkbox of a checkbox-plus-slider control (`/pins maxFPS@block off`) |
 | `/pins enable <key>`, `/pins disable <key>` | show or hide one control |
 | `/pins list` | every control, its kind, whether it is on, the current value and any undo point |
 | `/pins show`, `/pins hide` | everything at once |
